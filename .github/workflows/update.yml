@@ -22,6 +22,13 @@ jobs:
   # The workflow-level concurrency group means a catch-up run queues behind a
   # primary that is still going, so by the time this job runs the primary has
   # always concluded and its result can simply be read off.
+  #
+  # It also stands down a late scheduled run. GitHub has been starting these
+  # crons many hours late, so the observe.rstats.dev origin also starts them on
+  # time, with workflow_dispatch (ops/scheduler in r-observatory/data). A
+  # scheduled run that arrives after one of those has done the work stops here,
+  # so the work runs once. When the origin is down there is no on-time run, and
+  # the late scheduled run does the work as it always did.
   guard:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -33,8 +40,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SCHEDULE: ${{ github.event.schedule }}
           SELF: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+          # How recent a run started off GitHub must be for a late scheduled one
+          # to stand down: a little under a day.
+          WITHIN_MIN: "1380"
         run: |
           set -euo pipefail
+          # A late scheduled run, primary or catch-up, stands down once a run
+          # started off GitHub has done or is doing the day's work. A failed one
+          # does not count, so the late run is still a retry. Fail OPEN, for the
+          # reason given below.
+          if [ "$EVENT" = schedule ]; then
+            since=$(date -u -d "-$WITHIN_MIN minutes" +%Y-%m-%dT%H:%M:%SZ)
+            ONTIME=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow update.yml \
+                       --event workflow_dispatch --created ">=$since" --limit 50 \
+                       --json databaseId,status,conclusion \
+                       --jq "[.[] | select(.databaseId != $SELF) | select(.status != \"completed\" or .conclusion == \"success\")] | length" \
+                       2>/dev/null) || ONTIME=""
+            case "$ONTIME" in ''|*[!0-9]*) ONTIME=0 ;; esac
+            if [ "$ONTIME" -gt 0 ]; then
+              echo "A run started off GitHub since $since has done or is doing this work, so this late one stands down."
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           # Every trigger except the catch-up cron always runs.
           if [ "$SCHEDULE" != "30 11 * * *" ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
