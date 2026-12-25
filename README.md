@@ -1,6 +1,6 @@
 # vcs-signals
 
-Resolves the source repository behind every CRAN and Bioconductor package (from its DESCRIPTION `URL`/`BugReports`) and collects VCS signals (stars, forks, watchers, issues, pull requests, commits, releases) for repositories on GitHub, and a subset of them for repositories on GitLab and Codeberg (see [Hosts](#hosts)). Data is published daily as SQLite shards attached to a single rolling GitHub release tag (`current`).
+Resolves the source repository behind every CRAN and Bioconductor package (from its DESCRIPTION `URL`/`BugReports`) and collects VCS signals (stars, forks, watchers, issues, pull requests, commits, releases) for repositories on GitHub, and a subset of them for repositories on GitLab, Codeberg and Bitbucket (see [Hosts](#hosts)). Data is published daily as SQLite shards attached to a single rolling GitHub release tag (`current`).
 
 ## Data Access
 
@@ -11,6 +11,11 @@ gh release download current \
 ```
 
 ```r
+options(timeout = 600)  # R stops a download after 60 seconds otherwise
+download.file(
+  "https://github.com/r-observatory/vcs-signals/releases/download/current/vcs-signals-summary.db",
+  "vcs-signals-summary.db", mode = "wb"
+)
 library(RSQLite)
 con <- dbConnect(SQLite(), "vcs-signals-summary.db")
 
@@ -24,13 +29,75 @@ dbGetQuery(con, "
 dbDisconnect(con)
 ```
 
-For the full time series, download `vcs-signals-recent.db` (rolling 400-day window) or a per-year `vcs-signals-<YYYY>.db` archive, and query `signals_series(repo_id, date, metric, value)`.
+```python
+import sqlite3
+import urllib.request
+
+urllib.request.urlretrieve(
+    "https://github.com/r-observatory/vcs-signals/releases/download/current/vcs-signals-summary.db",
+    "vcs-signals-summary.db",
+)
+con = sqlite3.connect("vcs-signals-summary.db")
+for row in con.execute("SELECT origin, COUNT(*) FROM vcs_signals_summary GROUP BY origin"):
+    print(row)
+con.close()
+```
+
+The files on the release are SQLite databases, not compressed:
+
+| File | Holds |
+|---|---|
+| `vcs-signals-summary.db` (46 MB) | the newest value of every signal, and every table below except `signals_series` |
+| `vcs-signals-recent.db` (about 190 MB) | `signals_series` for the last 400 days |
+| `vcs-signals-<YYYY>.db` (2008 on, up to about 110 MB) | `signals_series` for one calendar year |
+| `vcs-signals-summary-prev.db` | the summary as it was before the last publish |
+
+`signals_series`, `series_latest` and `pipeline_state` exist in the summary file too, but are empty there. For CRAN's and Bioconductor's data together with the other R Observatory sources, use [r-observatory/data](https://github.com/r-observatory/data) or the site, [observe.rstats.dev](https://observe.rstats.dev).
 
 The release also holds `vcs-signals-gitlab-state.db`, the weekly GitLab job's own state. It has one cursor per GitLab host, the last repository that host's rotation read. It is not data to query. Losing it only restarts the rotation from the start of each host's list, and a run that cannot download it says so in a workflow warning.
 
+## Tables
+
+| Table | One row per | Key |
+|---|---|---|
+| `vcs_signals_summary` | package | `package`, `origin` |
+| `signals_series` | day a repository's metric changed | `repo_id`, `date`, `metric` |
+| `repos` | repository | `repo_id` |
+| `repo_packages` | listed package and its repository | `repo_id`, `package`, `origin` |
+| `repo_package_links` | package and repository ever linked | `repo_id`, `package`, `origin` |
+| `vcs_repo_owner` | GitHub repository, with its owner now | `repo_id` |
+| `vcs_repo_name_history` | period a GitHub repository kept one name and owner | `node_id`, `episode_seq` |
+| `gitlab_license` | GitLab repository | `repo_id` |
+| `vcs_dev_tooling` | repository scanned for its development tools | `repo_id` |
+| `vcs_dev_tooling_rules` | column of `vcs_dev_tooling`, with its rule | `col` |
+| `vcs_ai_signals` | repository and AI tool found in it | `repo_id`, `tool` |
+| `vcs_ai_review_signals` | repository and AI review tool found in it | `repo_id`, `tool` |
+| `vcs_ai_models` | repository, tool and model named in commits | `repo_id`, `tool`, `provider`, `family`, `version`, `context_window` |
+| `vcs_ai_outside_prs` | pull request an AI tool wrote or opened for someone outside the project | `repo_id`, `pr_number`, `tool` |
+| `vcs_ai_account_counts` | repository and set of a tool's accounts, with their commits | `repo_id`, `tool`, `identity_set` |
+| `vcs_ai_search_coverage` | commit search, with how many repositories it reached | `rule_key` |
+| `vcs_ai_rule_inventory` | way of finding a tool that has a rule | `tier`, `tool` |
+| `vcs_ai_silent_channels` | way of finding a tool that has found nothing | `tier`, `tool` |
+| `vcs_ai_ruleset_history` | version of the AI rules | `ruleset_version` |
+
+`vcs_ai_search_log` and `vcs_ai_repo_reads` are the weekly scan's own record of what it asked and read.
+
+## What to know before you use it
+
+- A package whose DESCRIPTION names no repository that the pipeline recognizes has no row in `vcs_signals_summary`. About 10,300 of the 26,200 packages on CRAN had none on 2026-12-24.
+- An empty value means not known, not 0. Hosts other than GitHub give only some of the signals, and a host with no collector gives none.
+- Several packages can share a repository, and each row then carries the whole repository's numbers. Group by `repo_id` before you add them up.
+- `signals_series` has a row only for a day a value changed. The value on a given day is the newest row on or before it, and that row can be in an earlier year's file: a year's file holds only that year's changes, and the recent file only those of its 400 days.
+- `trend_30d` is the change in stars over 30 days in percent. It is NULL when there are too few star counts to compare, or the count was 0.
+- `ai_markers_detected` is 1 or NULL, never 0. NULL means that no sign of an AI tool was found, not that none was used.
+
+## Updates
+
+A run starts every day at 06:30 UTC and publishes between two and three hours later. A second one at 11:30 UTC steps in only when the day has no successful run yet. Commit totals, contributors, development tools and AI signals are read weekly, by runs due on Sundays at 07:00 UTC. GitHub starts those hours late, and the scan can publish as late as Monday. To see how fresh the data is, read `generated_at` in [manifest.json](https://github.com/r-observatory/vcs-signals/releases/download/current/manifest.json). Each year's file also has a release of its own, named after the year.
+
 ## Schema
 
-`vcs_signals_summary` carries one row per package: `package, origin, repo_id, stars, forks, issues_open, prs_open, commits_total, releases_total, last_commit_date, license, topics, trend_30d`. `signals_series` is a sparse, change-only time series keyed `(repo_id, date, metric)`.
+`vcs_signals_summary` carries one row per package, with columns such as `package, origin, repo_id, stars, forks, issues_open, prs_open, commits_total, releases_total, last_commit_date, license, topics, trend_30d`. `signals_series` is a sparse, change-only time series keyed `(repo_id, date, metric)`.
 
 `last_commit_date` is the committer date of the newest commit on the repository's default branch. `last_release_date` and `last_release_tag` are the publish time and tag of its newest release. On GitHub that is the newest release that is not a draft or a pre-release, so a repository with only pre-releases has a release count and no date. GitLab has no pre-release flag, so there it is the newest release not scheduled for a future date, and the release count leaves scheduled ones out too. Both dates are ISO-8601 instants and are empty when there is no commit or no release. `repo_created_at` is when the repository was created, as its host reports it. It is empty for a repository migrated to Codeberg or mirrored there, since Codeberg reports the day it arrived. A repository the daily run did not reach keeps its previous values. Earlier summaries held the last push to any branch in `last_commit_date` and the day the release count was last seen to change in `last_release_date`; old dated copies keep those values. `median_days_between_releases` is the median gap in days between the days the release count rose, recomputed by the weekly merge.
 
