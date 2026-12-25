@@ -50,6 +50,15 @@ skip_golden_parity <- function()
   path
 }
 
+# A dictionary of the harness's own, so an edit of dictionary.csv does not change the record.
+.golden_dictionary <- function(dir) {
+  path <- file.path(dir, "dictionary.csv")
+  writeLines(c('"table_name","column_name","description","unit","null_means","source"',
+               '"repos","","One row per repository.","","",""',
+               '"repos","node_id","The host\'s identifier.","","Not found yet.","GitHub"'), path)
+  path
+}
+
 # The GitHub repositories the roster names, as GitHub answers on the recorded day. asked is the
 # slug a package gives and nwo what GitHub answers, so bqmm-r and cfr were renamed and ri2 is
 # gone; bqmm is empty and cfr archived.
@@ -721,17 +730,19 @@ skip_golden_parity <- function()
   }
 }
 
-# Pins the day and drops the pauses for one run. set(day) moves the pinned day; restore() puts
-# everything back.
-.golden_pin <- function() {
+# Pins the day and the dictionary and drops the pauses for one run. set(day) moves the pinned
+# day; restore() puts everything back.
+.golden_pin <- function(dictionary) {
   g <- globalenv()
-  pinned <- c("Sys.Date", "BATCH_DELAY_S", "BACKFILL_DELAY_S", "CONTRIBUTOR_DELAY_S")
+  delays <- c("BATCH_DELAY_S", "BACKFILL_DELAY_S", "CONTRIBUTOR_DELAY_S")
+  pinned <- c("Sys.Date", "DICTIONARY_PATH", delays)
   had <- vapply(pinned, exists, NA, envir = g, inherits = FALSE)
   old <- mget(pinned[had], envir = g)
   clock <- new.env(parent = emptyenv())
   clock$day <- as.Date(GOLDEN_DAY)
   assign("Sys.Date", function() clock$day, envir = g)
-  for (n in pinned[-1]) assign(n, 0, envir = g)
+  assign("DICTIONARY_PATH", dictionary, envir = g)
+  for (n in delays) assign(n, 0, envir = g)
   list(set = function(day) clock$day <- as.Date(day),
        restore = function() {
          rm(list = pinned[!had], envir = g)
@@ -763,7 +774,7 @@ golden_run <- function(path, record_requests = TRUE) {
   dir.create(rel)
   daily <- .golden_env("daily")
   env <- if (identical(path, "daily")) daily else .golden_env(path)
-  clock <- .golden_pin()
+  clock <- .golden_pin(.golden_dictionary(root))
   on.exit(clock$restore(), add = TRUE)
   fn <- function(e) function(name) get(name, envir = e, mode = "function")
   for (day in c(GOLDEN_EARLIER, if (!identical(path, "daily")) GOLDEN_DAY)) {

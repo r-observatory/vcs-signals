@@ -1137,6 +1137,10 @@ SUMMARY_EXTRA_TABLES <- c("vcs_ai_models", "vcs_ai_rule_inventory",
 # find nothing.
 LINKS_BACKFILL_PATH <- file.path(getwd(), "data", "repo-package-links-backfill.csv.gz")
 
+# What each published table and column means. publish() puts these rows into the
+# summary as data_dictionary. An absolute path for the same reason.
+DICTIONARY_PATH <- file.path(getwd(), "dictionary.csv")
+
 # Wall-clock budget for one deep shard, comfortably inside the 240 minute job
 # timeout in ai-weekly.yml. A cancelled job skips its upload step, so a shard
 # that overruns discards every repo it scanned; stopping short leaves a partial

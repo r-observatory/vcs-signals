@@ -1517,10 +1517,11 @@ export_series_shard <- function(path, rows) {
 
 #' Write a minimal SQLite file containing the vcs_signals_summary, repos,
 #' repo_packages, and (when supplied) vcs_ai_signals and vcs_dev_tooling
-#' tables - the published "summary" shard.
+#' tables - the published "summary" shard. `dictionary` holds the rows of
+#' data_dictionary; without them the shard has no such table.
 export_summary_shard <- function(path, summary_df, repos_df, repo_packages_df,
                                  ai_signals_df = NULL, dev_tooling_df = NULL,
-                                 extra = list()) {
+                                 extra = list(), dictionary = NULL) {
   if (file.exists(path)) unlink(path)
 
   con <- DBI::dbConnect(RSQLite::SQLite(), path)
@@ -1547,8 +1548,32 @@ export_summary_shard <- function(path, summary_df, repos_df, repo_packages_df,
     if (!is.null(df) && nrow(df) > 0) DBI::dbWriteTable(con, nm, df, append = TRUE)
   }
 
+  if (!is.null(dictionary))
+    tryCatch(write_dictionary(con, dictionary), error = .warn_no_dictionary)
+
   DBI::dbExecute(con, "VACUUM")
   invisible(NULL)
+}
+
+# The table only describes the data, so a fault in it is a warning on the run
+# and never costs the run its data.
+.warn_no_dictionary <- function(e) {
+  cat("::warning::data_dictionary not written: ", conditionMessage(e), "\n", sep = "")
+  NULL
+}
+
+#' The rows of data_dictionary for the summary about to be published: those of
+#' dictionary.csv or, when that cannot be read, those of the published summary
+#' at prev_summary_path, so the fault neither empties the table nor counts as a
+#' change to publish. NULL when there are none.
+dictionary_to_publish <- function(dictionary_csv, prev_summary_path = NULL) {
+  # Of a file it cannot open, R gives the reason in a warning beside the error.
+  rows <- suppressWarnings(tryCatch(read_dictionary(dictionary_csv), error = .warn_no_dictionary))
+  if (!is.null(rows) || is.null(prev_summary_path)) return(rows)
+  con <- DBI::dbConnect(RSQLite::SQLite(), prev_summary_path)
+  on.exit(DBI::dbDisconnect(con))
+  tryCatch(DBI::dbGetQuery(con, "SELECT * FROM data_dictionary ORDER BY rowid"),
+           error = function(e) NULL)
 }
 
 #' Compute the lowercase hex SHA-256 of a file's exact on-disk bytes.
@@ -2376,6 +2401,8 @@ summary_regressions <- function(prev_path, next_path, tol = 0.02) {
       vcs_ai_search_coverage = .regress_search_coverage(pc, nc),
       # Rebuilt from config each merge: a smaller rule set is a ruleset change, not a loss.
       vcs_dev_tooling_rules  = character(0),
+      # Rebuilt from dictionary.csv each run: fewer rows is an edit, not a loss.
+      data_dictionary        = character(0),
       vcs_repo_owner         = .regress_repo_owner(pc, nc),
       vcs_repo_name_history  = .regress_repo_name_history(pc, nc),
       gitlab_license         = .regress_gitlab_license(pc, nc),
@@ -2607,7 +2634,7 @@ retry_on_publish_conflict <- function(io, fn, attempts = 2L, poll = PUBLISH_SETT
 #' a publish that does not know what it was built from cannot know it is about to
 #' overwrite a newer release.
 publish <- function(io, con, out_dir, tag, source_kind, force_full = FALSE, touched_years = NULL,
-                    purged_metrics = character(0),
+                    purged_metrics = character(0), dictionary_csv = DICTIONARY_PATH,
                     base_generation = stop("publish() needs base_generation, the release ",
                                            "generation its working database was seeded from")) {
   if (!is.character(base_generation) || length(base_generation) != 1L || is.na(base_generation))
@@ -2739,7 +2766,8 @@ publish <- function(io, con, out_dir, tag, source_kind, force_full = FALSE, touc
   summary_shard <- "vcs-signals-summary.db"
   summary_path <- file.path(out_dir, summary_shard)
   export_summary_shard(summary_path, summary_df, repos_df, rp_df, ai_df, dev_df,
-                       extra = extra_df)
+                       extra = extra_df,
+                       dictionary = dictionary_to_publish(dictionary_csv, prev_summary_path))
 
   # The previous build, when protect_history_pull fetched one, is still on disk
   # under its own name only until export_summary_shard overwrites it, so the

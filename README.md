@@ -79,6 +79,7 @@ The release also holds `vcs-signals-gitlab-state.db`, the weekly GitLab job's ow
 | `vcs_ai_rule_inventory` | way of finding a tool that has a rule | `tier`, `tool` |
 | `vcs_ai_silent_channels` | way of finding a tool that has found nothing | `tier`, `tool` |
 | `vcs_ai_ruleset_history` | version of the AI rules | `ruleset_version` |
+| `data_dictionary` | table and column, with what it means | `table_name`, `column_name` |
 
 `vcs_ai_search_log` and `vcs_ai_repo_reads` are the weekly scan's own record of what it asked and read.
 

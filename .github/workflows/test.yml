@@ -18,4 +18,5 @@ jobs:
             any::RSQLite
             any::testthat
       - name: Run tests
+        # Without SKIP_DICTIONARY_TEST, so that a column without a description fails here.
         run: Rscript tests/testthat.R

@@ -35,6 +35,7 @@ summary.previous_summary.bytes	<MASKED>
 db_filename	vcs-signals-summary.db
 db_bytes	<MASKED>
 db_sha256	<MASKED>
+tables.data_dictionary	2
 tables.gitlab_license	0
 tables.pipeline_state	0
 tables.repo_package_links	14
