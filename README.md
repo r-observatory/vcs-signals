@@ -73,7 +73,7 @@ The release also holds `vcs-signals-gitlab-state.db`, the weekly GitLab job's ow
 | `vcs_ai_signals` | repository and AI tool found in it | `repo_id`, `tool` |
 | `vcs_ai_review_signals` | repository and AI review tool found in it | `repo_id`, `tool` |
 | `vcs_ai_models` | repository, tool and model named in commits | `repo_id`, `tool`, `provider`, `family`, `version`, `context_window` |
-| `vcs_ai_outside_prs` | pull request an AI tool wrote or opened for someone outside the project | `repo_id`, `pr_number`, `tool` |
+| `vcs_ai_outside_prs` | pull request with a sign of an AI tool that is not counted for the project itself, such as one from a fork | `repo_id`, `pr_number`, `tool` |
 | `vcs_ai_account_counts` | repository and set of a tool's accounts, with their commits | `repo_id`, `tool`, `identity_set` |
 | `vcs_ai_search_coverage` | commit search, with how many repositories it reached | `rule_key` |
 | `vcs_ai_rule_inventory` | way of finding a tool that has a rule | `tier`, `tool` |
