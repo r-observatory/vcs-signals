@@ -1563,14 +1563,20 @@ export_summary_shard <- function(path, summary_df, repos_df, repo_packages_df,
 }
 
 #' The rows of data_dictionary for the summary about to be published: those of
-#' dictionary.csv or, when that cannot be read, those of the published summary
-#' at prev_summary_path, so the fault neither empties the table nor counts as a
-#' change to publish. NULL when there are none.
-dictionary_to_publish <- function(dictionary_csv, prev_summary_path = NULL) {
+#' dictionary.csv or, when that cannot be read, the `published` ones, so the
+#' fault neither empties the table nor counts as a change to publish. NULL when
+#' there are none.
+dictionary_to_publish <- function(dictionary_csv, published = NULL) {
   # Of a file it cannot open, R gives the reason in a warning beside the error.
   rows <- suppressWarnings(tryCatch(read_dictionary(dictionary_csv), error = .warn_no_dictionary))
-  if (!is.null(rows) || is.null(prev_summary_path)) return(rows)
-  con <- DBI::dbConnect(RSQLite::SQLite(), prev_summary_path)
+  if (is.null(rows)) published else rows
+}
+
+#' The rows of data_dictionary in the published summary at `path`, NULL without
+#' such a file or table.
+published_dictionary <- function(path) {
+  if (is.null(path)) return(NULL)
+  con <- DBI::dbConnect(RSQLite::SQLite(), path)
   on.exit(DBI::dbDisconnect(con))
   tryCatch(DBI::dbGetQuery(con, "SELECT * FROM data_dictionary ORDER BY rowid"),
            error = function(e) NULL)
@@ -2765,9 +2771,12 @@ publish <- function(io, con, out_dir, tag, source_kind, force_full = FALSE, touc
 
   summary_shard <- "vcs-signals-summary.db"
   summary_path <- file.path(out_dir, summary_shard)
-  export_summary_shard(summary_path, summary_df, repos_df, rp_df, ai_df, dev_df,
-                       extra = extra_df,
-                       dictionary = dictionary_to_publish(dictionary_csv, prev_summary_path))
+  published_rows <- published_dictionary(prev_summary_path)
+  dictionary <- dictionary_to_publish(dictionary_csv, published_rows)
+  export_summary <- function(path, dictionary)
+    export_summary_shard(path, summary_df, repos_df, rp_df, ai_df, dev_df,
+                         extra = extra_df, dictionary = dictionary)
+  export_summary(summary_path, dictionary)
 
   # The previous build, when protect_history_pull fetched one, is still on disk
   # under its own name only until export_summary_shard overwrites it, so the
@@ -2816,6 +2825,17 @@ publish <- function(io, con, out_dir, tag, source_kind, force_full = FALSE, touc
   # than remove it. The manifest records which build this is a copy of so a
   # reader can tell what they would be rolling back to.
   #
+  # A summary in which only the descriptions changed holds the published data, so
+  # it must not take the place of the older data in that copy. Exported with the
+  # published descriptions, such a summary is the published file byte for byte.
+  only_text <- summary_shard %in% changed && !identical(as.list(dictionary), as.list(published_rows)) &&
+    tryCatch({
+      as_published <- tempfile(fileext = ".db")
+      on.exit(unlink(as_published), add = TRUE)
+      export_summary(as_published, published_rows)
+      identical(shard_hash(as_published), unname(prev_hashes[summary_shard]))
+    }, error = function(e) FALSE)
+
   # Checked again immediately before the first upload: the export, the hashing and
   # the gate above take minutes on the real tables, and a publish that lands in
   # that time is as much a conflict as one that landed before the pull.
@@ -2828,7 +2848,7 @@ publish <- function(io, con, out_dir, tag, source_kind, force_full = FALSE, touc
 
   prev_asset <- NULL
   if (!is.null(prev_summary_path) && file.exists(prev_summary_path) &&
-      "vcs-signals-summary.db" %in% changed) {
+      "vcs-signals-summary.db" %in% changed && !only_text) {
     prev_asset <- file.path(out_dir, "vcs-signals-summary-prev.db")
     if (file.copy(prev_summary_path, prev_asset, overwrite = TRUE)) {
       upload(prev_asset)

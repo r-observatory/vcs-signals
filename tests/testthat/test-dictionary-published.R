@@ -11,11 +11,11 @@
 }
 
 # One publish of a small working database over the release directory `rel`, and what it uploaded.
-.publish_with <- function(rel, dictionary_csv) {
+.publish_with <- function(rel, dictionary_csv, n_packages = 1L) {
   con <- new_test_db()
   on.exit(DBI::dbDisconnect(con))
   DBI::dbExecute(con, "INSERT INTO repos VALUES ('github.com/a/ok', 'R_1', 'github', 'github.com',
-    'a', 'ok', 'a/ok', 1, 1, '2026-10-01', '2026-10-01', 'active')")
+    'a', 'ok', 'a/ok', 1, ?, '2026-10-01', '2026-10-01', 'active')", params = list(n_packages))
   DBI::dbExecute(con, "INSERT INTO signals_series VALUES ('github.com/a/ok', '2026-10-01', 'stars', 42)")
   io <- local_release_io(rel)
   out <- withr::local_tempdir()
@@ -59,6 +59,27 @@ test_that("only a changed text uploads the summary again", {
   expect_true("vcs-signals-summary.db" %in%
                 .publish_with(rel, .small_dictionary("One row for each repository."))$uploaded)
   expect_equal(.published_dictionary(rel)$description, "One row for each repository.")
+})
+
+test_that("a changed text alone leaves the rollback copy of the summary alone", {
+  rel <- withr::local_tempdir()
+  gone <- file.path(rel, "no-such-file.csv")
+  prev <- "vcs-signals-summary-prev.db"
+  .publish_with(rel, gone)
+  # The first descriptions, and other ones.
+  expect_equal(.publish_with(rel, .small_dictionary("One row per repository."))$uploaded,
+               c("vcs-signals-summary.db", "manifest.json"))
+  expect_equal(.publish_with(rel, .small_dictionary("One row for each repository."))$uploaded,
+               c("vcs-signals-summary.db", "manifest.json"))
+  # With new data beside the new text, the copy is of the summary it replaces.
+  text <- .small_dictionary("A row for each repository.")
+  expect_true(prev %in% .publish_with(rel, text, n_packages = 2L)$uploaded)
+  con <- DBI::dbConnect(RSQLite::SQLite(), file.path(rel, prev))
+  withr::defer(DBI::dbDisconnect(con))
+  expect_equal(DBI::dbGetQuery(con, "SELECT n_packages FROM repos")$n_packages, 1L)
+  expect_equal(DBI::dbReadTable(con, "data_dictionary")$description, "One row for each repository.")
+  # And with new data alone.
+  expect_true(prev %in% .publish_with(rel, text, n_packages = 3L)$uploaded)
 })
 
 test_that("a dictionary that cannot be read is a warning, and the published rows stay", {

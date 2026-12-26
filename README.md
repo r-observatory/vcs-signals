@@ -50,7 +50,7 @@ The files on the release are SQLite databases, not compressed:
 | `vcs-signals-summary.db` (46 MB) | the newest value of every signal, and every table below except `signals_series` |
 | `vcs-signals-recent.db` (about 190 MB) | `signals_series` for the last 400 days |
 | `vcs-signals-<YYYY>.db` (2008 on, up to about 110 MB) | `signals_series` for one calendar year |
-| `vcs-signals-summary-prev.db` | the summary as it was before the last publish |
+| `vcs-signals-summary-prev.db` | the summary as it was before its data last changed |
 
 `signals_series`, `series_latest` and `pipeline_state` exist in the summary file too, but are empty there. For CRAN's and Bioconductor's data together with the other R Observatory sources, use [r-observatory/data](https://github.com/r-observatory/data) or the site, [observe.rstats.dev](https://observe.rstats.dev).
 
