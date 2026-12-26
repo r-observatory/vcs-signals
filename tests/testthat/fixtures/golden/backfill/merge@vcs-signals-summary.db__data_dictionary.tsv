@@ -1,0 +1,3 @@
+table_name	column_name	description	unit	null_means	source
+repos		One row per repository.	\N	\N	\N
+repos	node_id	The host's identifier.	\N	Not found yet.	GitHub

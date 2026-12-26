@@ -7,6 +7,7 @@ index	idx_series_date	signals_series	CREATE INDEX idx_series_date ON signals_ser
 index	idx_vro_login	vcs_repo_owner	CREATE INDEX idx_vro_login ON vcs_repo_owner(owner_login_current COLLATE NOCASE)
 index	idx_vro_node	vcs_repo_owner	CREATE INDEX idx_vro_node ON vcs_repo_owner(node_id)
 index	idx_vro_owner_node	vcs_repo_owner	CREATE INDEX idx_vro_owner_node ON vcs_repo_owner(owner_node_id)
+index	sqlite_autoindex_data_dictionary_1	data_dictionary	\N
 index	sqlite_autoindex_pipeline_state_1	pipeline_state	\N
 index	sqlite_autoindex_repo_package_links_1	repo_package_links	\N
 index	sqlite_autoindex_repo_packages_1	repo_packages	\N
@@ -17,6 +18,7 @@ index	sqlite_autoindex_vcs_ai_models_1	vcs_ai_models	\N
 index	sqlite_autoindex_vcs_ai_signals_1	vcs_ai_signals	\N
 index	sqlite_autoindex_vcs_signals_summary_1	vcs_signals_summary	\N
 index	ux_vrnh_open	vcs_repo_name_history	CREATE UNIQUE INDEX ux_vrnh_open\n    ON vcs_repo_name_history(node_id) WHERE ended_on IS NULL
+table	data_dictionary	data_dictionary	CREATE TABLE data_dictionary (\n  table_name  TEXT NOT NULL,\n  column_name TEXT NOT NULL,\n  description TEXT NOT NULL,\n  unit        TEXT,\n  null_means  TEXT,\n  source      TEXT,\n  PRIMARY KEY (table_name, column_name))
 table	gitlab_license	gitlab_license	CREATE TABLE gitlab_license (\n    repo_id TEXT PRIMARY KEY, license TEXT, read_on TEXT NOT NULL) WITHOUT ROWID
 table	pipeline_state	pipeline_state	CREATE TABLE pipeline_state (key TEXT PRIMARY KEY, value TEXT)
 table	repo_package_links	repo_package_links	CREATE TABLE repo_package_links (\n    repo_id TEXT NOT NULL, package TEXT NOT NULL, origin TEXT NOT NULL,\n    first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,\n    PRIMARY KEY (repo_id, package, origin))

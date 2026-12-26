@@ -37,6 +37,8 @@ jobs:
         # Runs from main skip the golden parity check, since main's code was checked on push; a dispatch from another branch still checks it.
         env:
           VCS_SKIP_GOLDEN_PARITY: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
+          # A column without a description must not cost the run its data; test.yml checks it.
+          SKIP_DICTIONARY_TEST: "true"
         run: Rscript tests/testthat.R
       - name: Ensure current release exists
         env:

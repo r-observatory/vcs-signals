@@ -50,7 +50,7 @@ The files on the release are SQLite databases, not compressed:
 | `vcs-signals-summary.db` (46 MB) | the newest value of every signal, and every table below except `signals_series` |
 | `vcs-signals-recent.db` (about 190 MB) | `signals_series` for the last 400 days |
 | `vcs-signals-<YYYY>.db` (2008 on, up to about 110 MB) | `signals_series` for one calendar year |
-| `vcs-signals-summary-prev.db` | the summary as it was before the last publish |
+| `vcs-signals-summary-prev.db` | the summary as it was before its data last changed |
 
 `signals_series`, `series_latest` and `pipeline_state` exist in the summary file too, but are empty there. For CRAN's and Bioconductor's data together with the other R Observatory sources, use [r-observatory/data](https://github.com/r-observatory/data) or the site, [observe.rstats.dev](https://observe.rstats.dev).
 
@@ -73,12 +73,13 @@ The release also holds `vcs-signals-gitlab-state.db`, the weekly GitLab job's ow
 | `vcs_ai_signals` | repository and AI tool found in it | `repo_id`, `tool` |
 | `vcs_ai_review_signals` | repository and AI review tool found in it | `repo_id`, `tool` |
 | `vcs_ai_models` | repository, tool and model named in commits | `repo_id`, `tool`, `provider`, `family`, `version`, `context_window` |
-| `vcs_ai_outside_prs` | pull request an AI tool wrote or opened for someone outside the project | `repo_id`, `pr_number`, `tool` |
+| `vcs_ai_outside_prs` | pull request with a sign of an AI tool that is not counted for the project itself, such as one from a fork | `repo_id`, `pr_number`, `tool` |
 | `vcs_ai_account_counts` | repository and set of a tool's accounts, with their commits | `repo_id`, `tool`, `identity_set` |
 | `vcs_ai_search_coverage` | commit search, with how many repositories it reached | `rule_key` |
 | `vcs_ai_rule_inventory` | way of finding a tool that has a rule | `tier`, `tool` |
 | `vcs_ai_silent_channels` | way of finding a tool that has found nothing | `tier`, `tool` |
 | `vcs_ai_ruleset_history` | version of the AI rules | `ruleset_version` |
+| `data_dictionary` | table and column, with what it means | `table_name`, `column_name` |
 
 `vcs_ai_search_log` and `vcs_ai_repo_reads` are the weekly scan's own record of what it asked and read.
 
