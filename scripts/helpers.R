@@ -1951,8 +1951,13 @@ build_release_notes <- function(summary, changed_shards, tag) {
 }
 
 #' The rule for vcs_ai_outside_prs: the row count, less the pull requests from a project's own branch (from_fork 0)
-#' that moved to vcs_ai_signals. One moved only when it is gone from the outgoing table and its repository and tool
-#' carry every mark it was found by there, so any other loss still counts, in the build that moves them too.
+#' that moved to vcs_ai_signals. One moved only when it is gone from the outgoing table and the row of its repository
+#' and tool there has every mark it was found by, a first date no later than the day it was opened and a last one no
+#' earlier than its own. One gone without that is refused with no allowance, since nothing else removes these rows. The
+#' rest stay under the row count, in the build that moves them too.
+#'
+#' The first date goes by the day as written, not by the time: the reducer orders dates as written, so it can keep one
+#' with an offset that is a little later than the pull request.
 .regress_outside_prs <- function(pc, nc, tol) {
   t <- "vcs_ai_outside_prs"
   key <- .ai_repo_keys()[[t]]
@@ -1961,12 +1966,17 @@ build_release_notes <- function(summary, changed_shards, tag) {
   sig <- .gate_rows(nc, "vcs_ai_signals")
   moved <- 0L
   if (NROW(gone) && NROW(sig)) {
-    has <- sig$markers[match(paste(gone$repo_id, gone$tool), paste(sig$repo_id, sig$tool))]
-    moved <- sum(mapply(function(via, marks) all(via %in% marks),
-                        strsplit(gone$found_via, ",", fixed = TRUE), strsplit(has, ",", fixed = TRUE)))
+    now <- sig[match(paste(gone$repo_id, gone$tool), paste(sig$repo_id, sig$tool)), , drop = FALSE]
+    marked <- mapply(function(via, marks) all(via %in% marks),
+                     strsplit(gone$found_via, ",", fixed = TRUE), strsplit(now$markers, ",", fixed = TRUE))
+    dated <- substr(now$first_seen_date, 1, 10) <= substr(gone$created_at, 1, 10) &
+      now$last_confirmed_date >= gone$last_confirmed_date
+    moved <- sum(marked & dated, na.rm = TRUE)
     if (moved > 0L) message(sprintf("publish gate: %d pull request(s) from own branches moved to vcs_ai_signals", moved))
   }
-  .regress_row_count(t, pc, nc, tol, moved)
+  lost <- NROW(gone) - moved
+  c(if (lost > 0L) sprintf("%s: %d pull request(s) from own branches are gone and vcs_ai_signals does not hold their marks and days", t, lost),
+    .regress_row_count(t, pc, nc, tol, moved))
 }
 
 #' The rule for vcs_ai_silent_channels, which reports progress by shrinking.

@@ -297,8 +297,9 @@ test_that("the churn allowance is nothing at all on a small table", {
 })
 
 # A summary with 100 pull requests from own branches and 100 from forks, less the ones named in `own` and `fork`,
-# and one row of findings for the repository `repo` with `markers`.
-.mk_outside <- function(own = 1:100, fork = 101:200, markers = "CLAUDE.md", repo = "github.com/o/a") {
+# and one row of findings for the repository `repo` with `markers`, first seen and last confirmed as the pull requests.
+.mk_outside <- function(own = 1:100, fork = 101:200, markers = "CLAUDE.md", repo = "github.com/o/a",
+                        first = "2026-05-01T00:00:00Z", last = "2026-12-20") {
   path <- .mk_summary(tempfile(fileext = ".db"), 0L)
   con <- DBI::dbConnect(RSQLite::SQLite(), path)
   on.exit(DBI::dbDisconnect(con))
@@ -306,8 +307,9 @@ test_that("the churn allowance is nothing at all on a small table", {
       n_packages, first_seen, last_seen, status) VALUES
     ('github.com/old/a', 'R_a', 'github', 'github.com', 'old', 'a', 'old/a', 1, 1, '2020-01-01', '2026-06-01', 'retired'),
     ('github.com/o/a', 'R_a', 'github', 'github.com', 'o', 'a', 'o/a', 1, 1, '2026-06-01', '2026-12-27', 'active')")
-  DBI::dbExecute(con, "INSERT INTO vcs_ai_signals (repo_id, tool, first_seen_censored, evidence_tiers, markers, authored)
-    VALUES (?, 'claude', 0, 'D', ?, 0)", params = list(repo, markers))
+  DBI::dbExecute(con, "INSERT INTO vcs_ai_signals (repo_id, tool, first_seen_date, first_seen_censored, evidence_tiers,
+      markers, authored, last_confirmed_date) VALUES (?, 'claude', ?, 0, 'D', ?, 0, ?)",
+    params = list(repo, first, markers, last))
   n <- c(own, fork)
   DBI::dbWriteTable(con, "vcs_ai_outside_prs", append = TRUE, data.frame(
     repo_id = repo, pr_number = n, tool = "claude", found_via = "pr.claude.branch,pr.claude.footer",
@@ -324,6 +326,9 @@ test_that("pull requests that moved to the project's findings may leave the outs
   # Moved and renamed in one build.
   expect_equal(suppressMessages(summary_regressions(.mk_outside(repo = "github.com/old/a"),
                                                     .mk_outside(own = integer(0), markers = kept))), character(0))
+  # The reducer orders dates as written, so it can keep one with an offset that is an hour later as a time.
+  late <- .mk_outside(own = integer(0), markers = kept, first = "2026-04-30T20:00:00-05:00")
+  expect_equal(suppressMessages(summary_regressions(.mk_outside(), late)), character(0))
 })
 
 test_that("any other loss from the outside table still stops the publish", {
@@ -332,6 +337,14 @@ test_that("any other loss from the outside table still stops the publish", {
   # Gone without a trace in the findings, or with only one of the two marks there.
   expect_match(lost(.mk_outside(), .mk_outside(own = integer(0))), "vcs_ai_outside_prs: 100 rows, was 200")
   expect_match(lost(.mk_outside(), .mk_outside(own = integer(0), markers = "pr.claude.footer")), "vcs_ai_outside_prs")
+  # The marks were there before, and the days the rows held went with them.
+  for (dates in list(c("2026-05-02T00:00:00Z", "2026-12-20"), c(NA, "2026-12-20"), c("2026-05-01T00:00:00Z", "2026-12-19")))
+    expect_match(lost(.mk_outside(), .mk_outside(own = integer(0), markers = kept, first = dates[1], last = dates[2])),
+                 "vcs_ai_outside_prs: 100 rows, was 200", info = dates)
+  # One such row is too many, though the row count alone would let four of 200 go.
+  expect_match(lost(.mk_outside(), .mk_outside(own = 2:100, markers = kept, first = "2026-05-02T00:00:00Z")),
+               "vcs_ai_outside_prs: 1 pull request(s) from own branches", fixed = TRUE)
+  expect_equal(lost(.mk_outside(), .mk_outside(fork = 102:200)), "")
   # The move does not cover rows from forks lost beside it, nor any lost after it.
   expect_match(lost(.mk_outside(), .mk_outside(own = integer(0), fork = 101:190, markers = kept)),
                "vcs_ai_outside_prs: 90 rows, was 100")
