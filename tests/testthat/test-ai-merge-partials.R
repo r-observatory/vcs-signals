@@ -278,3 +278,29 @@ test_that("a renamed repository's rows are published under its current name, and
   expect_true("author.aider" %in% lg$rule_key[lg$repo_id == .A])
   expect_equal(nrow(rv), 1L); expect_equal(rv$first_seen_date, "2025-01-01")
 })
+
+test_that("stored pull requests from the project's own branches move to its findings, once, with their own days", {
+  r <- .seed_release(function(con) for (n in 1:60) DBI::dbExecute(con,
+    "INSERT INTO vcs_ai_outside_prs VALUES ('github.com/o/a', ?, 'codex', 'pr.codex.task', ?, ?, 'CONTRIBUTOR', '2026-10-05')",
+    params = list(n, sprintf("2026-05-%02dT00:00:00Z", 1L + n %% 28L), as.integer(n > 40))))
+  # The partials are of a scan by older code, which still put a pull request like these outside.
+  parts <- .parts()
+  con <- DBI::dbConnect(RSQLite::SQLite(), file.path(parts, "vcs-ai-cheap-0.db"))
+  DBI::dbExecute(con, "INSERT INTO outside_prs VALUES
+    ('github.com/o/a', 61, 'codex', 'pr.codex.footer', '2026-07-01T00:00:00Z', 0, 'NONE', '2026-10-12')")
+  DBI::dbDisconnect(con)
+  msgs <- testthat::capture_messages(run_merge(r$io, tempfile("m_"), parts))
+  expect_true(any(grepl("41 pull request(s) from a project's own branch, in 1 repositories", msgs, fixed = TRUE)))
+  s <- .pub(r$io)
+  op <- .tbl(s, "vcs_ai_outside_prs")
+  expect_setequal(op$pr_number, c(41:60, 927L)); expect_true(all(op$from_fork == 1L))
+  sig <- .tbl(s, "vcs_ai_signals"); cx <- sig[sig$tool == "codex", ]
+  expect_equal(cx$evidence_tiers, "PB"); expect_equal(cx$markers, "pr.codex.footer,pr.codex.task")
+  expect_equal(cx$first_seen_date, "2026-05-01T00:00:00Z"); expect_equal(cx$first_seen_censored, 0L)
+  expect_equal(cx$last_confirmed_date, "2026-10-12")
+  again <- testthat::capture_messages(run_merge(r$io, tempfile("m_"), .parts()))
+  expect_false(any(grepl("own branch", again, fixed = TRUE)))
+  s2 <- .pub(r$io)
+  expect_equal(.tbl(s2, "vcs_ai_outside_prs"), op)
+  expect_equal(.tbl(s2, "vcs_ai_signals"), sig)
+})

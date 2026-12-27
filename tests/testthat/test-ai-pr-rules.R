@@ -45,8 +45,8 @@ test_that("a codex/ branch alone admits the repository and names no one", {
   expect_equal(nrow(outside_pr_rows(cl, "github.com/adibender/pammtools", "2026-10-04")), 0L)
   fork <- classify_prs(.one_pr("codex/speedup", assoc = "NONE", cross = TRUE))
   expect_equal(nrow(fork), 0L)
-  outsider <- classify_prs(.one_pr("codex/speedup", assoc = "CONTRIBUTOR"))
-  expect_equal(nrow(outsider), 0L)
+  own <- classify_prs(.one_pr("codex/speedup", assoc = "CONTRIBUTOR"))
+  expect_equal(own$rule_key, "pr.codex.branch"); expect_equal(own$role, "authoring")
 })
 
 test_that("a Codex task link names Codex and the branch rule is not stored beside it", {
@@ -62,13 +62,35 @@ test_that("a Cursor branch from a fork is an outside contributor's tool", {
   expect_equal(out$tool, "cursor"); expect_equal(out$last_confirmed_date, "2026-10-04")
 })
 
-test_that("the same Cursor note from someone without write access is an outside contributor's tool", {
+test_that("a pull request from the project's own branch counts for it, whatever GitHub calls the author", {
   prs <- .prs_of("ericrayanderson/shinyglass", 49)
-  prs$association <- "CONTRIBUTOR"
-  cl <- classify_prs(prs)
-  expect_equal(cl$role, "outside"); expect_equal(cl$from_fork, 0L)
-  expect_equal(outside_pr_rows(cl, "github.com/ericrayanderson/shinyglass", "2026-10-04")$found_via,
-               "pr.cursor.agent-body")
+  for (assoc in c("CONTRIBUTOR", "NONE", NA)) {
+    prs$association <- assoc
+    cl <- classify_prs(prs)
+    expect_equal(cl$role, "authoring"); expect_equal(cl$code, "PB"); expect_equal(cl$from_fork, 0L)
+    expect_equal(nrow(outside_pr_rows(cl, "github.com/ericrayanderson/shinyglass", "2026-10-04")), 0L)
+  }
+  # A fork is read as before, a member's own fork too.
+  prs$cross_repo <- TRUE
+  for (assoc in c("OWNER", "MEMBER", "CONTRIBUTOR", "NONE")) {
+    prs$association <- assoc
+    expect_equal(classify_prs(prs)$role, "outside", info = assoc)
+  }
+})
+
+test_that("the project's own automation counts for it, a dependency bot's quoted release notes do not", {
+  body <- "Release notes\n> Generated with [Claude Code](https://claude.com/claude-code)"
+  bot <- function(head, login) classify_prs(.one_pr(head, body = body, assoc = "CONTRIBUTOR", login = login))
+  expect_equal(bot("triage/issue-26616", "github-actions")$role, "authoring")
+  expect_equal(nrow(bot("dependabot/github_actions/actions/checkout-7", "dependabot")), 0L)
+  expect_equal(nrow(bot("deps/all", "renovate")), 0L)
+  # Renovate run under an account of the project's own.
+  expect_equal(nrow(bot("renovate/actions-checkout-7.x", "our-bot")), 0L)
+  # A person's branch about one of them is not the bot's.
+  for (head in c("dependabot-grouping", "dependabot")) expect_equal(bot(head, "somebody")$role, "authoring", info = head)
+  # An owner's branch counts as it did, and a tool's own account opens its pull requests as before.
+  expect_equal(classify_prs(.one_pr("renovate/x", body = body))$role, "authoring")
+  expect_equal(bot("copilot/fix-12", "copilot-swe-agent")$code, "PR")
 })
 
 test_that("Devin sessions, an OpenHands branch and Claude branches and sessions name their tools", {
@@ -110,8 +132,8 @@ test_that("a pull request from a deleted account parses and names only what its 
   g <- ghost("fix-typo", "NONE")
   expect_true(is.na(g$login)); expect_true(is.na(g$typename))
   expect_equal(nrow(classify_prs(g)), 0L)
-  outside <- classify_prs(ghost("cursor/fix-docs-a1b2", "NONE"))
-  expect_equal(outside$role, "outside"); expect_equal(outside$from_fork, 0L); expect_equal(outside$code, "PB")
+  own <- classify_prs(ghost("cursor/fix-docs-a1b2", "NONE"))
+  expect_equal(own$role, "authoring"); expect_equal(own$from_fork, 0L); expect_equal(own$code, "PB")
 })
 
 test_that("a person whose login is a tool's name opens a pull request that names nothing", {

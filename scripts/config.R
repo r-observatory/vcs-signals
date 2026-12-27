@@ -680,6 +680,9 @@ AI_PR_AGENT_LOGINS <- c(
   "openai-code-agent"          = "codex",
   "kiro-agent"                 = "kiro"
 )
+# Bots that open dependency updates from a branch in the repository, by login or by the branch's first folder.
+# Their descriptions quote other projects' release notes, so a tool's mark there need not be this project's.
+AI_PR_DEPENDENCY_BOTS <- c("dependabot", "renovate")
 # Pull requests a tool wrote that a person opened, matched on the raw branch or description,
 # case-sensitive unless (?i). names = FALSE names no tool, only admits the repository that week.
 AI_PR_RULES <- list(
