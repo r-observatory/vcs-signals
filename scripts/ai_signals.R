@@ -491,8 +491,8 @@ ai_non_naming_pr_keys <- function()
              rule_key = character(), role = character(), from_fork = integer(), association = character(),
              stringsAsFactors = FALSE)
 
-#' Which tool each pull request shows and whether the package's own people used it: a tool's account
-#' not from a fork, or an owner, member or collaborator on a branch in the repository. Pure.
+#' Which tool each pull request shows and whether it is the project's own work: one from a branch in the
+#' repository itself is, since a branch there takes write access, and one from a fork is not. Pure.
 classify_prs <- function(prs, cutoff = AI_PR_CUTOFF) {
   if (is.null(prs)) return(.ai_empty_pr_findings())
   lost <- setdiff(vapply(AI_PR_RULES, `[[`, "", "key"), names(prs))
@@ -505,6 +505,8 @@ classify_prs <- function(prs, cutoff = AI_PR_CUTOFF) {
   login <- tolower(col("login", NA_character_)); assoc <- col("association", NA_character_)
   cross <- as.logical(col("cross_repo", FALSE)); cross[is.na(cross)] <- FALSE
   insider <- !is.na(assoc) & assoc %in% c("OWNER", "MEMBER", "COLLABORATOR")
+  dependency <- login %in% AI_PR_DEPENDENCY_BOTS |
+    grepl(sprintf("^(%s)/", paste(AI_PR_DEPENDENCY_BOTS, collapse = "|")), col("head_ref", NA_character_))
   agents <- stats::setNames(unname(AI_PR_AGENT_LOGINS), tolower(names(AI_PR_AGENT_LOGINS)))
   rows <- list()
   put <- function(i, tool, code, key, role) rows[[length(rows) + 1L]] <<- data.frame(
@@ -517,6 +519,8 @@ classify_prs <- function(prs, cutoff = AI_PR_CUTOFF) {
       put(i, agents[[login[i]]], "PR", "PR", if (cross[i]) "outside" else "authoring")
       next
     }
+    # Neither the project's work nor an outside contributor's.
+    if (dependency[i] && !cross[i] && !insider[i]) next
     matched <- Filter(function(r) isTRUE(prs[[r$key]][i]) &&
                         (is.null(r$min_created) || created[i] >= r$min_created), AI_PR_RULES)
     for (tl in unique(vapply(matched, `[[`, "", "tool"))) {
@@ -524,8 +528,8 @@ classify_prs <- function(prs, cutoff = AI_PR_CUTOFF) {
       naming <- vapply(Filter(function(r) isTRUE(r$names), mine), `[[`, "", "key")
       if (length(naming)) {
         put(i, tl, "PB", paste(naming, collapse = ","),
-            if (!cross[i] && insider[i]) "authoring" else "outside")
-      } else if (!cross[i] && insider[i]) {
+            if (cross[i]) "outside" else "authoring")
+      } else if (!cross[i]) {
         put(i, tl, "PB", paste(vapply(mine, `[[`, "", "key"), collapse = ","), "authoring")
       }
     }
@@ -534,7 +538,7 @@ classify_prs <- function(prs, cutoff = AI_PR_CUTOFF) {
   do.call(rbind, rows)
 }
 
-#' Outside contributors' pull requests in the vcs_ai_outside_prs shape. Pure.
+#' The pull requests from forks in the vcs_ai_outside_prs shape. Pure.
 outside_pr_rows <- function(cls, repo_id, today) {
   o <- cls[cls$role == "outside", , drop = FALSE]
   if (!nrow(o)) return(data.frame(repo_id = character(), pr_number = integer(), tool = character(),
@@ -560,7 +564,7 @@ earliest_agent_pr_date <- function(pr, cutoff = AI_PR_CUTOFF) {
   trimws(strsplit(s, ",", fixed = TRUE)[[1]])
 }
 
-#' Named by a file, a pull request by the tool or one it wrote for a maintainer, or commits by or crediting
+#' Named by a file, a pull request by the tool or one it wrote on the project's own branch, or commits by or crediting
 #' it. Never by a codex/ branch or an ignore line alone: RStudio 2026.04 and later add .claude to .Rbuildignore.
 meets_naming_threshold <- function(ai_rows) {
   if (is.null(ai_rows) || nrow(ai_rows) == 0) return(FALSE)
@@ -1210,6 +1214,17 @@ fold_review_rows <- function(prior, incoming) {
                assisted_measured_on = .ai_latest_chr(g$assisted_measured_on),
                last_confirmed_date = .ai_latest_chr(g$last_confirmed_date), stringsAsFactors = FALSE)
   })))
+}
+
+#' vcs_ai_signals rows for the stored pull requests from the project's own branches, which older code kept outside:
+#' dated by the day the first was opened and confirmed on the last day one was seen, both as stored. Pure.
+own_branch_rows <- function(outside) {
+  o <- outside[outside$from_fork == 0L, , drop = FALSE]
+  if (!nrow(o)) return(.ai_empty_signals())
+  ai_onset_reducer(.ai_empty_signals(), data.frame(
+    repo_id = o$repo_id, tool = o$tool, first_seen_date = o$created_at, first_seen_censored = 0L,
+    evidence_tiers = "PB", markers = o$found_via, authored = 0L, last_confirmed_date = o$last_confirmed_date,
+    stringsAsFactors = FALSE))
 }
 
 #' One row per outside pull request and tool; the newest sighting wins. Pure.

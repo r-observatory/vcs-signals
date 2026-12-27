@@ -1411,11 +1411,19 @@ run_merge <- function(io, out_dir, parts_dir) {
   prior <- moved$signals
   review <- fold_review_rows(review, moved$review)
 
+  # Runs on every merge: once the stored rows have moved, only partials written by older code bring more.
+  own <- own_branch_rows(outside)
+  if (nrow(own)) {
+    message(sprintf("ai merge: moved %d pull request(s) from a project's own branch, in %d repositories, to its findings",
+                    sum(outside$from_fork == 0L), length(unique(own$repo_id))))
+    outside <- outside[outside$from_fork != 0L, , drop = FALSE]
+  }
+
   n_incoming <- nrow(incoming)
   incoming <- drop_unanchored_confirmations(prior, incoming)
   if (nrow(incoming) < n_incoming)
     message(sprintf("ai merge: dropped %d row(s) with no prior row to confirm", n_incoming - nrow(incoming)))
-  reduced <- ai_onset_reducer(prior, incoming)
+  reduced <- ai_onset_reducer(prior, rbind(incoming, own))
   reduced <- derive_assisted_counts(derive_authored_counts(reduced, counts, reads), log, reads)
   review <- derive_review_counts(review, log)
 

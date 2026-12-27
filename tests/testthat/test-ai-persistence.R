@@ -364,3 +364,22 @@ test_that("an outside pull request seen again keeps one row with the newest date
   got <- fold_outside_prs(o, o2)
   expect_equal(nrow(got), 1L); expect_equal(got$last_confirmed_date, "2026-10-11")
 })
+
+test_that("stored pull requests from the project's own branches become its rows, with the days stored", {
+  pr <- function(repo, n, tool, via, opened, seen, fork = 0L)
+    data.frame(repo_id = repo, pr_number = n, tool = tool, found_via = via, created_at = opened, from_fork = fork,
+               author_association = "CONTRIBUTOR", last_confirmed_date = seen, stringsAsFactors = FALSE)
+  got <- own_branch_rows(rbind(
+    pr("r1", 9L, "claude", "pr.claude.footer", "2026-05-02T10:00:00Z", "2026-12-20"),
+    pr("r1", 7L, "claude", "pr.claude.branch,pr.claude.session", "2026-04-01T08:00:00Z", "2026-10-05"),
+    pr("r1", 8L, "codex", "pr.codex.task", "2026-06-01T00:00:00Z", "2026-10-11"),
+    pr("r2", 3L, "claude", "pr.claude.footer", "2026-01-01T00:00:00Z", "2026-12-20", fork = 1L)))
+  expect_equal(names(got), names(.ai_empty_signals()))
+  expect_equal(got$repo_id, c("r1", "r1")); expect_equal(got$tool, c("claude", "codex"))
+  expect_equal(got$first_seen_date, c("2026-04-01T08:00:00Z", "2026-06-01T00:00:00Z"))
+  expect_equal(got$first_seen_censored, c(0L, 0L)); expect_equal(got$evidence_tiers, c("PB", "PB"))
+  expect_equal(got$markers, c("pr.claude.branch,pr.claude.footer,pr.claude.session", "pr.codex.task"))
+  expect_equal(got$last_confirmed_date, c("2026-12-20", "2026-10-11"))
+  expect_equal(got$authored, c(0L, 0L)); expect_true(all(is.na(got$assisted_commits)))
+  expect_equal(nrow(own_branch_rows(.ai_empty_outside())), 0L)
+})

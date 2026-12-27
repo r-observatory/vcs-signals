@@ -1006,7 +1006,7 @@ ensure_series_schema <- function(con) {
     markers TEXT, assisted_commits INTEGER, assisted_measured_on TEXT,
     last_confirmed_date TEXT,
     PRIMARY KEY (repo_id, tool)) WITHOUT ROWID")
-  # Pull requests a tool wrote or opened for someone outside the project, one row each.
+  # Pull requests from forks that a tool wrote or opened, one row each.
   DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS vcs_ai_outside_prs (
     repo_id TEXT NOT NULL, pr_number INTEGER NOT NULL, tool TEXT NOT NULL,
     found_via TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -1914,15 +1914,16 @@ build_release_notes <- function(summary, changed_shards, tag) {
   vcs_ai_review_signals = c("repo_id", "tool"),
   vcs_ai_outside_prs = c("repo_id", "pr_number", "tool"))
 
-# The published rows of `t` counted once per key, with every old repo_id read as the current
-# name the outgoing repos table maps it to. `a` when the published table cannot be read.
-.gate_n_by_current_name <- function(pc, nc, t, key, a) {
+# The published rows of `t`, one per key, with every old repo_id read as the current name the
+# outgoing repos table maps it to. NULL when the published table cannot be read.
+.gate_rows_by_current_name <- function(pc, nc, t) {
+  key <- .ai_repo_keys()[[t]]
   prev <- .gate_rows(pc, t)
-  if (is.null(prev) || !all(key %in% names(prev))) return(a)
+  if (is.null(prev) || !all(key %in% names(prev))) return(NULL)
   map <- ai_canonical_repo_map(.gate_rows(nc, "repos"))
   k <- match(prev$repo_id, names(map))
   prev$repo_id[!is.na(k)] <- unname(map[k[!is.na(k)]])
-  length(unique(.gate_key(prev, key)))
+  prev[!duplicated(.gate_key(prev, key)), , drop = FALSE]
 }
 
 #' The rule for a table that only ever accumulates.
@@ -1938,12 +1939,34 @@ build_release_notes <- function(summary, changed_shards, tag) {
 #' refuses the publish. That is right for a table that accumulates and wrong for
 #' one that is rebuilt from scratch, which is why the rebuilt ones below state
 #' their own invariant instead of inheriting this one.
-.regress_row_count <- function(t, pc, nc, tol) {
+#'
+#' `moved` rows left on purpose for another table, which holds them now, and are not counted as published.
+.regress_row_count <- function(t, pc, nc, tol, moved = 0L) {
   a <- .gate_n(pc, t); b <- .gate_n(nc, t)
   if (is.na(a) || is.na(b) || a == 0) return(character(0))
-  key <- .ai_repo_keys()[[t]]
-  if (!is.null(key)) a <- .gate_n_by_current_name(pc, nc, t, key, a)
+  prev <- if (t %in% names(.ai_repo_keys())) .gate_rows_by_current_name(pc, nc, t)
+  if (!is.null(prev)) a <- nrow(prev)
+  a <- a - moved
   if (b < a * (1 - tol)) sprintf("%s: %d rows, was %d", t, b, a) else character(0)
+}
+
+#' The rule for vcs_ai_outside_prs: the row count, less the pull requests from a project's own branch (from_fork 0)
+#' that moved to vcs_ai_signals. One moved only when it is gone from the outgoing table and its repository and tool
+#' carry every mark it was found by there, so any other loss still counts, in the build that moves them too.
+.regress_outside_prs <- function(pc, nc, tol) {
+  t <- "vcs_ai_outside_prs"
+  key <- .ai_repo_keys()[[t]]
+  prev <- .gate_rows_by_current_name(pc, nc, t)
+  gone <- prev[prev$from_fork %in% 0L & !(.gate_key(prev, key) %in% .gate_key(.gate_rows(nc, t), key)), , drop = FALSE]
+  sig <- .gate_rows(nc, "vcs_ai_signals")
+  moved <- 0L
+  if (NROW(gone) && NROW(sig)) {
+    has <- sig$markers[match(paste(gone$repo_id, gone$tool), paste(sig$repo_id, sig$tool))]
+    moved <- sum(mapply(function(via, marks) all(via %in% marks),
+                        strsplit(gone$found_via, ",", fixed = TRUE), strsplit(has, ",", fixed = TRUE)))
+    if (moved > 0L) message(sprintf("publish gate: %d pull request(s) from own branches moved to vcs_ai_signals", moved))
+  }
+  .regress_row_count(t, pc, nc, tol, moved)
 }
 
 #' The rule for vcs_ai_silent_channels, which reports progress by shrinking.
@@ -2405,6 +2428,7 @@ summary_regressions <- function(prev_path, next_path, tol = 0.02) {
       vcs_ai_models          = .regress_ai_models(pc, nc, tol),
       repo_package_links     = .regress_package_links(pc, nc),
       vcs_ai_search_coverage = .regress_search_coverage(pc, nc),
+      vcs_ai_outside_prs     = .regress_outside_prs(pc, nc, tol),
       # Rebuilt from config each merge: a smaller rule set is a ruleset change, not a loss.
       vcs_dev_tooling_rules  = character(0),
       # Rebuilt from dictionary.csv each run: fewer rows is an edit, not a loss.

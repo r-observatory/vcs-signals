@@ -296,6 +296,52 @@ test_that("the churn allowance is nothing at all on a small table", {
   expect_true(length(summary_regressions(prev, nxt)) > 0)
 })
 
+# A summary with 100 pull requests from own branches and 100 from forks, less the ones named in `own` and `fork`,
+# and one row of findings for the repository `repo` with `markers`.
+.mk_outside <- function(own = 1:100, fork = 101:200, markers = "CLAUDE.md", repo = "github.com/o/a") {
+  path <- .mk_summary(tempfile(fileext = ".db"), 0L)
+  con <- DBI::dbConnect(RSQLite::SQLite(), path)
+  on.exit(DBI::dbDisconnect(con))
+  DBI::dbExecute(con, "INSERT INTO repos (repo_id, node_id, host, host_domain, owner, name, name_with_owner, supported,
+      n_packages, first_seen, last_seen, status) VALUES
+    ('github.com/old/a', 'R_a', 'github', 'github.com', 'old', 'a', 'old/a', 1, 1, '2020-01-01', '2026-06-01', 'retired'),
+    ('github.com/o/a', 'R_a', 'github', 'github.com', 'o', 'a', 'o/a', 1, 1, '2026-06-01', '2026-12-27', 'active')")
+  DBI::dbExecute(con, "INSERT INTO vcs_ai_signals (repo_id, tool, first_seen_censored, evidence_tiers, markers, authored)
+    VALUES (?, 'claude', 0, 'D', ?, 0)", params = list(repo, markers))
+  n <- c(own, fork)
+  DBI::dbWriteTable(con, "vcs_ai_outside_prs", append = TRUE, data.frame(
+    repo_id = repo, pr_number = n, tool = "claude", found_via = "pr.claude.branch,pr.claude.footer",
+    created_at = "2026-05-01T00:00:00Z", from_fork = as.integer(n > 100L), author_association = "CONTRIBUTOR",
+    last_confirmed_date = "2026-12-20", stringsAsFactors = FALSE))
+  path
+}
+
+test_that("pull requests that moved to the project's findings may leave the outside table", {
+  kept <- "CLAUDE.md,pr.claude.branch,pr.claude.footer"
+  expect_message(r <- summary_regressions(.mk_outside(), .mk_outside(own = integer(0), markers = kept)),
+                 "100 pull request(s) from own branches", fixed = TRUE)
+  expect_equal(r, character(0))
+  # Moved and renamed in one build.
+  expect_equal(suppressMessages(summary_regressions(.mk_outside(repo = "github.com/old/a"),
+                                                    .mk_outside(own = integer(0), markers = kept))), character(0))
+})
+
+test_that("any other loss from the outside table still stops the publish", {
+  kept <- "CLAUDE.md,pr.claude.branch,pr.claude.footer"
+  lost <- function(prev, nxt) paste(suppressMessages(summary_regressions(prev, nxt)), collapse = " ")
+  # Gone without a trace in the findings, or with only one of the two marks there.
+  expect_match(lost(.mk_outside(), .mk_outside(own = integer(0))), "vcs_ai_outside_prs: 100 rows, was 200")
+  expect_match(lost(.mk_outside(), .mk_outside(own = integer(0), markers = "pr.claude.footer")), "vcs_ai_outside_prs")
+  # The move does not cover rows from forks lost beside it, nor any lost after it.
+  expect_match(lost(.mk_outside(), .mk_outside(own = integer(0), fork = 101:190, markers = kept)),
+               "vcs_ai_outside_prs: 90 rows, was 100")
+  expect_match(lost(.mk_outside(own = integer(0), markers = kept),
+                    .mk_outside(own = integer(0), fork = 101:190, markers = kept)), "vcs_ai_outside_prs: 90 rows, was 100")
+  # Nor does it make room for a loss while the rows are still there.
+  expect_match(lost(.mk_outside(markers = kept), .mk_outside(fork = 101:190, markers = kept)),
+               "vcs_ai_outside_prs: 190 rows, was 200")
+})
+
 # ---------------------------------------------------------------------------
 # Three tables are rebuilt from scratch on every merge, and a row leaving them
 # is how they report progress. They were swept into the no-decrease rule
