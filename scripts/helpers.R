@@ -1914,10 +1914,9 @@ build_release_notes <- function(summary, changed_shards, tag) {
   vcs_ai_review_signals = c("repo_id", "tool"),
   vcs_ai_outside_prs = c("repo_id", "pr_number", "tool"))
 
-# The published rows of `t`, one per key, with every old repo_id read as the current name the
-# outgoing repos table maps it to. NULL when the published table cannot be read.
-.gate_rows_by_current_name <- function(pc, nc, t) {
-  key <- .ai_repo_keys()[[t]]
+# The rows `t` has in `pc`, one per key, with every old repo_id read as the current name the
+# outgoing repos table maps it to. NULL when the table cannot be read.
+.gate_rows_by_current_name <- function(pc, nc, t, key = .ai_repo_keys()[[t]]) {
   prev <- .gate_rows(pc, t)
   if (is.null(prev) || !all(key %in% names(prev))) return(NULL)
   map <- ai_canonical_repo_map(.gate_rows(nc, "repos"))
@@ -1958,12 +1957,16 @@ build_release_notes <- function(summary, changed_shards, tag) {
 #'
 #' The first date goes by the day as written, not by the time: the reducer orders dates as written, so it can keep one
 #' with an offset that is a little later than the pull request.
+#'
+#' The outgoing rows are read by current name as well: a daily run renames a repository in repos, and the AI tables keep
+#' the old name until the next AI merge.
 .regress_outside_prs <- function(pc, nc, tol) {
   t <- "vcs_ai_outside_prs"
   key <- .ai_repo_keys()[[t]]
   prev <- .gate_rows_by_current_name(pc, nc, t)
-  gone <- prev[prev$from_fork %in% 0L & !(.gate_key(prev, key) %in% .gate_key(.gate_rows(nc, t), key)), , drop = FALSE]
-  sig <- .gate_rows(nc, "vcs_ai_signals")
+  held <- .gate_rows_by_current_name(nc, nc, t)
+  gone <- prev[prev$from_fork %in% 0L & !(.gate_key(prev, key) %in% .gate_key(held, key)), , drop = FALSE]
+  sig <- .gate_rows_by_current_name(nc, nc, "vcs_ai_signals", c("repo_id", "tool"))
   moved <- 0L
   if (NROW(gone) && NROW(sig)) {
     now <- sig[match(paste(gone$repo_id, gone$tool), paste(sig$repo_id, sig$tool)), , drop = FALSE]

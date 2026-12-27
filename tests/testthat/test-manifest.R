@@ -326,9 +326,23 @@ test_that("pull requests that moved to the project's findings may leave the outs
   # Moved and renamed in one build.
   expect_equal(suppressMessages(summary_regressions(.mk_outside(repo = "github.com/old/a"),
                                                     .mk_outside(own = integer(0), markers = kept))), character(0))
+  # The same with the findings still under the old name.
+  old <- "github.com/old/a"
+  expect_equal(suppressMessages(summary_regressions(.mk_outside(repo = old),
+                                                    .mk_outside(own = integer(0), markers = kept, repo = old))), character(0))
   # The reducer orders dates as written, so it can keep one with an offset that is an hour later as a time.
   late <- .mk_outside(own = integer(0), markers = kept, first = "2026-04-30T20:00:00-05:00")
   expect_equal(suppressMessages(summary_regressions(.mk_outside(), late)), character(0))
+})
+
+test_that("a renamed repository's pull requests are not lost while the outside table has its old name", {
+  # The daily run adds the new name to repos, and only the AI merge carries the AI tables to it.
+  old <- "github.com/old/a"
+  expect_equal(summary_regressions(.mk_outside(repo = old), .mk_outside(repo = old)), character(0))
+  # Really lost ones are still found, all of them or one.
+  lost <- function(own) paste(summary_regressions(.mk_outside(repo = old), .mk_outside(own = own, repo = old)), collapse = " ")
+  expect_match(lost(integer(0)), "vcs_ai_outside_prs: 100 pull request(s) from own branches", fixed = TRUE)
+  expect_match(lost(2:100), "vcs_ai_outside_prs: 1 pull request(s) from own branches", fixed = TRUE)
 })
 
 test_that("any other loss from the outside table still stops the publish", {
